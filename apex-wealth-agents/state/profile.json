@@ -1,0 +1,11 @@
+{
+  "name": "Anshita",
+  "currency": "INR",
+  "goals": ["build 6-month emergency fund", "save for travel", "invest tax-efficiently"],
+  "risk_preference": "moderate",
+  "pay_cycle": "monthly",
+  "budget_priorities": ["Rent", "Groceries", "Utilities"],
+  "advice_tone": "warm, practical, non-judgmental"
+}
+
+
