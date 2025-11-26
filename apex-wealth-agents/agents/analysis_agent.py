@@ -15,22 +15,34 @@ class AnalysisAgent:
     Uses trained model if available, otherwise uses rule-based analysis
     """
     
-    def __init__(self, model_path: Optional[str] = None):
+    def __init__(self, model_path: Optional[str] = None, user_id: Optional[str] = None):
         """
         Initialize Analysis Agent
         
         Args:
             model_path: Path to trained ML model (financial_model.pkl)
                        If None, looks in state/models/financial_model.pkl
+            user_id: Optional user ID for personalized models
         """
         self.model = None
+        self.user_id = user_id
         self.model_path = model_path or self._get_default_model_path()
         self._load_model()
     
     def _get_default_model_path(self) -> str:
         """Get default model path"""
         base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        # If user_id is provided, try to use user-specific model first
+        if self.user_id:
+            user_model_path = self._get_user_model_path(self.user_id)
+            if user_model_path and os.path.exists(user_model_path):
+                return user_model_path
         return os.path.join(base_dir, "state", "models", "financial_model.pkl")
+    
+    def _get_user_model_path(self, user_id: str) -> Optional[str]:
+        """Get path to user-specific model"""
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        return os.path.join(base_dir, "state", "models", "users", f"{user_id}_model.pkl")
     
     def _load_model(self):
         """Load ML model if available"""
@@ -48,7 +60,8 @@ class AnalysisAgent:
     def analyze(
         self,
         financial_data: Dict[str, Any],
-        strategy_data: Optional[Dict[str, Any]] = None
+        strategy_data: Optional[Dict[str, Any]] = None,
+        user_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Perform financial health analysis
@@ -59,10 +72,25 @@ class AnalysisAgent:
                 - savings_goal: float
                 - expenses: Dict[str, float] (category -> amount)
             strategy_data: Optional dict with suggested_values for comparison
+            user_id: Optional user ID for personalized model (overrides instance user_id)
         
         Returns:
             Dict with analysis results and visualizations
         """
+        # Use provided user_id or fall back to instance user_id
+        effective_user_id = user_id or self.user_id
+        
+        # Try to load user-specific model if user_id is provided
+        model_to_use = self.model
+        if effective_user_id and not model_to_use:
+            user_model_path = self._get_user_model_path(effective_user_id)
+            if user_model_path and os.path.exists(user_model_path):
+                try:
+                    import joblib
+                    model_to_use = joblib.load(user_model_path)
+                except Exception as e:
+                    print(f"Could not load user model: {e}")
+        
         income = financial_data.get("income", 0)
         savings_goal = financial_data.get("savings_goal", 0)
         expenses = financial_data.get("expenses", {})
@@ -72,10 +100,10 @@ class AnalysisAgent:
         goal_gap = surplus - savings_goal
         
         # Predict financial health using ML model or rule-based
-        if self.model:
+        if model_to_use:
             try:
                 features = [[income, total_expenses, savings_goal, surplus]]
-                prediction = self.model.predict(features)[0]
+                prediction = model_to_use.predict(features)[0]
             except Exception as e:
                 print(f"ML prediction error: {e}")
                 prediction = self._rule_based_prediction(income, total_expenses, savings_goal, surplus)

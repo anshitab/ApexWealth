@@ -1,11 +1,14 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi import Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import os, importlib, httpx
+import tempfile
+import shutil
+import json
 
 import sys
 import os
@@ -36,6 +39,7 @@ class ChatReq(BaseModel):
     session_id: str
     message: str
     context: List[Dict[str, str]] = []
+    user_id: Optional[str] = None
 
 class CategorizeReq(BaseModel):
     user_id: str
@@ -62,7 +66,7 @@ def health():
 @app.post("/chat")
 def chat_api(req: ChatReq):
     try:
-        response = chat_fn(req.message, req.context)
+        response = chat_fn(req.message, req.context, user_id=req.user_id)
         if isinstance(response, dict):
             return response
         return {"answer": str(response), "status": "success", "type": "text"}
@@ -184,4 +188,341 @@ def get_year_range_data(start_year: int, end_year: int):
         return data
     except Exception as e:
         return {"error": str(e), "status": "error"}
+
+
+# Personalization endpoints
+@app.post("/personalization/upload")
+async def upload_personal_data(
+    file: UploadFile = File(...),
+    user_id: str = Form(...),
+    overwrite: bool = Form(False)
+):
+    """
+    Upload personal finance CSV data for personalization
+    
+    Args:
+        file: CSV file with transaction data
+        user_id: Unique user identifier
+        overwrite: Whether to overwrite existing data
+    """
+    try:
+        from app.tools.personalization import PersonalizationEngine
+        
+        # Validate file type
+        if not file.filename.endswith('.csv'):
+            return {
+                "success": False,
+                "error": "File must be a CSV file"
+            }
+        
+        # Save uploaded file temporarily
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.csv') as tmp_file:
+            shutil.copyfileobj(file.file, tmp_file)
+            tmp_path = tmp_file.name
+        
+        try:
+            # Process CSV
+            engine = PersonalizationEngine()
+            result = engine.process_user_csv(tmp_path, user_id, overwrite=overwrite)
+            return result
+        finally:
+            # Clean up temp file
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+                
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+
+@app.post("/personalization/train")
+def train_personal_model(
+    user_id: str = Form(...),
+    retrain: bool = Form(False)
+):
+    """
+    Train a personalized model for a user
+    
+    Args:
+        user_id: Unique user identifier
+        retrain: Whether to retrain if model already exists
+    """
+    try:
+        from app.tools.personalization import PersonalizationEngine
+        
+        engine = PersonalizationEngine()
+        result = engine.train_user_model(user_id, retrain=retrain)
+        return result
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+
+@app.get("/personalization/status/{user_id}")
+def get_personalization_status(user_id: str):
+    """
+    Get personalization status for a user
+    
+    Args:
+        user_id: Unique user identifier
+    """
+    try:
+        from app.tools.personalization import PersonalizationEngine
+        
+        engine = PersonalizationEngine()
+        
+        # Get metadata
+        metadata = engine.get_user_metadata(user_id)
+        
+        # Check if model exists
+        model_path = engine.get_user_model_path(user_id)
+        has_model = model_path is not None
+        
+        return {
+            "user_id": user_id,
+            "has_data": metadata is not None,
+            "has_model": has_model,
+            "metadata": metadata,
+            "model_path": model_path if has_model else None
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+
+@app.post("/personalization/validate")
+async def validate_csv(file: UploadFile = File(...)):
+    """
+    Validate CSV file structure before upload
+    
+    Args:
+        file: CSV file to validate
+    """
+    try:
+        from app.tools.personalization import PersonalizationEngine
+        
+        # Save uploaded file temporarily
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.csv') as tmp_file:
+            shutil.copyfileobj(file.file, tmp_file)
+            tmp_path = tmp_file.name
+        
+        try:
+            engine = PersonalizationEngine()
+            result = engine.validate_csv(tmp_path)
+            return result
+        finally:
+            # Clean up temp file
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+                
+    except Exception as e:
+        return {
+            "valid": False,
+            "error": str(e)
+        }
+
+
+@app.get("/personalization/users")
+def list_personalized_users():
+    """List all users with personalized data"""
+    try:
+        from app.tools.personalization import PersonalizationEngine
+        
+        engine = PersonalizationEngine()
+        users = engine.list_users()
+        
+        # Get status for each user
+        user_statuses = []
+        for user_id in users:
+            metadata = engine.get_user_metadata(user_id)
+            model_path = engine.get_user_model_path(user_id)
+            user_statuses.append({
+                "user_id": user_id,
+                "has_model": model_path is not None,
+                "metadata": metadata
+            })
+        
+        return {
+            "users": user_statuses,
+            "count": len(users)
+        }
+    except Exception as e:
+        return {
+            "error": str(e),
+            "users": []
+        }
+
+
+# User Profile Management Endpoints (MongoDB)
+@app.post("/profile/create")
+def create_user_profile(
+    user_id: str = Form(...),
+    profile_data: str = Form(...)  # JSON string
+):
+    """
+    Create or update user profile in MongoDB
+    
+    Args:
+        user_id: Unique user identifier
+        profile_data: JSON string with profile data
+    """
+    try:
+        from database.mongodb_service import get_mongodb_service
+        
+        mongodb = get_mongodb_service()
+        if not mongodb.is_connected():
+            return {
+                "success": False,
+                "error": "MongoDB not connected. Please check your MongoDB setup."
+            }
+        
+        # Parse JSON profile data
+        import json
+        profile = json.loads(profile_data)
+        
+        result = mongodb.create_user_profile(user_id, profile)
+        return result
+    except json.JSONDecodeError:
+        return {"success": False, "error": "Invalid JSON in profile_data"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@app.get("/profile/{user_id}")
+def get_user_profile(user_id: str):
+    """
+    Get user profile from MongoDB
+    
+    Args:
+        user_id: Unique user identifier
+    """
+    try:
+        from database.mongodb_service import get_mongodb_service
+        
+        mongodb = get_mongodb_service()
+        if not mongodb.is_connected():
+            # Fallback to file-based profile
+            import os
+            import json
+            profile_path = os.path.join("apex-wealth-agents", "state", "profile.json")
+            if os.path.exists(profile_path):
+                with open(profile_path, 'r') as f:
+                    return {"success": True, "profile": json.load(f), "source": "file"}
+            return {"success": False, "error": "Profile not found"}
+        
+        profile = mongodb.get_user_profile(user_id)
+        if profile:
+            return {"success": True, "profile": profile, "source": "mongodb"}
+        else:
+            return {"success": False, "error": "Profile not found"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@app.put("/profile/{user_id}")
+def update_user_profile(
+    user_id: str,
+    updates: str = Form(...)  # JSON string
+):
+    """
+    Update user profile fields
+    
+    Args:
+        user_id: Unique user identifier
+        updates: JSON string with fields to update
+    """
+    try:
+        from database.mongodb_service import get_mongodb_service
+        import json
+        
+        mongodb = get_mongodb_service()
+        if not mongodb.is_connected():
+            return {
+                "success": False,
+                "error": "MongoDB not connected"
+            }
+        
+        update_data = json.loads(updates)
+        result = mongodb.update_user_profile(user_id, update_data)
+        return result
+    except json.JSONDecodeError:
+        return {"success": False, "error": "Invalid JSON in updates"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@app.delete("/profile/{user_id}")
+def delete_user_profile(user_id: str):
+    """
+    Delete user profile
+    
+    Args:
+        user_id: Unique user identifier
+    """
+    try:
+        from database.mongodb_service import get_mongodb_service
+        
+        mongodb = get_mongodb_service()
+        if not mongodb.is_connected():
+            return {
+                "success": False,
+                "error": "MongoDB not connected"
+            }
+        
+        result = mongodb.delete_user_profile(user_id)
+        return result
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@app.get("/profile/list")
+def list_all_profiles():
+    """List all user profiles"""
+    try:
+        from database.mongodb_service import get_mongodb_service
+        
+        mongodb = get_mongodb_service()
+        if not mongodb.is_connected():
+            return {
+                "success": False,
+                "error": "MongoDB not connected",
+                "users": []
+            }
+        
+        users = mongodb.list_all_users()
+        return {
+            "success": True,
+            "users": users,
+            "count": len(users)
+        }
+    except Exception as e:
+        return {"success": False, "error": str(e), "users": []}
+
+
+@app.get("/database/status")
+def database_status():
+    """Check MongoDB connection status"""
+    try:
+        from database.mongodb_service import get_mongodb_service
+        
+        mongodb = get_mongodb_service()
+        is_connected = mongodb.is_connected()
+        
+        return {
+            "mongodb_connected": is_connected,
+            "database_name": mongodb.database_name if is_connected else None,
+            "status": "connected" if is_connected else "disconnected"
+        }
+    except Exception as e:
+        return {
+            "mongodb_connected": False,
+            "status": "error",
+            "error": str(e)
+        }
 

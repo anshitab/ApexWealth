@@ -387,8 +387,8 @@ class EnhancedOrchestrator:
                                 transaction_summary, profile
                             )
                             
-                            # Perform analysis
-                            financial_analysis = self.analysis_agent.analyze(financial_data)
+                            # Perform analysis (with user_id for personalization)
+                            financial_analysis = self.analysis_agent.analyze(financial_data, user_id=user_id)
                         except Exception as e:
                             print(f"Financial analysis error: {e}")
                             
@@ -513,10 +513,15 @@ class EnhancedOrchestrator:
             print(f"VectorDB workflow error: {e}")
             return None
     
-    def chat(self, message: str, context: List[Dict[str, str]] = None) -> Dict[str, Any]:
+    def chat(self, message: str, context: List[Dict[str, str]] = None, user_id: Optional[str] = None) -> Dict[str, Any]:
         """
         Main chat function that processes user messages and returns structured responses
         Uses VectorDB workflow if available, otherwise falls back to original workflow
+        
+        Args:
+            message: User's message
+            context: Conversation context
+            user_id: Optional user ID for personalization
         """
         try:
             # Try VectorDB workflow first if available
@@ -593,11 +598,11 @@ class EnhancedOrchestrator:
 # Create global instance
 enhanced_orchestrator = EnhancedOrchestrator()
 
-def chat(message: str, context: List[Dict[str, str]] = None) -> Dict[str, Any]:
+def chat(message: str, context: List[Dict[str, str]] = None, user_id: Optional[str] = None) -> Dict[str, Any]:
     """
     Main chat function that can be imported by other modules
     """
-    return enhanced_orchestrator.chat(message, context)
+    return enhanced_orchestrator.chat(message, context, user_id=user_id)
 
 def craft_answer(user_message: str, observations_text: str = "") -> str:
     """

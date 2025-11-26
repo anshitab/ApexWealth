@@ -1,7 +1,7 @@
 """
 Risk Agent: Assesses and validates risk alignment
 """
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from llm.llm_client import LLMClient
 
 
@@ -104,15 +104,34 @@ Assess and provide risk-adjusted feedback in JSON:
     
     def get_risk_profile(self, user_id: str = None) -> Dict[str, Any]:
         """
-        Get user risk profile (from database or default)
+        Get user risk profile (from MongoDB or file-based storage)
         
-        In production, this would fetch from a database
-        For now, returns default or from profile.json
+        Args:
+            user_id: Optional user ID to fetch specific user's profile
+        
+        Returns:
+            Risk profile dictionary
         """
+        # Try MongoDB first if user_id is provided
+        if user_id:
+            try:
+                from database.mongodb_service import get_mongodb_service
+                mongodb = get_mongodb_service()
+                if mongodb.is_connected():
+                    profile = mongodb.get_user_profile(user_id)
+                    if profile:
+                        return {
+                            "risk_tolerance": profile.get('risk_preference', 'moderate'),
+                            "goals": profile.get('goals', []),
+                            "time_horizon": profile.get('time_horizon', 'medium'),
+                            "user_id": user_id
+                        }
+            except Exception:
+                pass
+        
+        # Fallback to file-based profile
         import os
         import json
-        
-        # Try to load from profile.json
         try:
             profile_path = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.dirname(__file__))),

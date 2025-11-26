@@ -23,3 +23,5 @@ duckdb
 jsonschema
 chromadb
 sentence-transformers
+pymongo
+motor
