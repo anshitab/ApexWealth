@@ -30,3 +30,8 @@ venv\Scripts\python.exe -m uvicorn --app-dir apex-wealth-agents app.main:app --r
 venv\Scripts\python.exe apex-wealth-agents\run_cli.py
 ```
 Type your question (e.g., "What’s my budget status?") and the orchestrator will plan tool calls.
+
+FOR DEMO:- https://drive.google.com/file/d/1-Nb0roSk6hvqh7DNKYt1wIhuTw2n0H6a/view?usp=sharing
+check this video and experience the wonders your personal finance agent can do!!
+
+
